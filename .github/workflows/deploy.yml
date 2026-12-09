@@ -1,5 +1,6 @@
 # Builds the app and deploys it to the cPanel server on every push to "main".
-# One-time setup (secrets, server folder, .env): see dev/deploy/DEPLOYMENT.md
+# How it works: build here -> upload one release.zip by FTP -> call public/deploy-hook.php on the site,
+# which unpacks the zip and runs database updates. One-time setup: see dev/deploy/DEPLOYMENT.md
 
 name: Deploy to cPanel
 
@@ -12,23 +13,26 @@ concurrency:
   group: production-deploy
   cancel-in-progress: false
 
+env:
+  SITE_URL: https://docs.alaintesting.com.my
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
       - name: Check deployment secrets are set
         env:
-          SSH_HOST: ${{ secrets.SSH_HOST }}
-          SSH_USER: ${{ secrets.SSH_USER }}
-          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
-          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+          FTP_SERVER: ${{ secrets.FTP_SERVER }}
+          FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
+          FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
+          DEPLOY_HOOK_TOKEN: ${{ secrets.DEPLOY_HOOK_TOKEN }}
         run: |
           missing=""
-          for name in SSH_HOST SSH_USER SSH_PRIVATE_KEY DEPLOY_PATH; do
+          for name in FTP_SERVER FTP_USERNAME FTP_PASSWORD DEPLOY_HOOK_TOKEN; do
             [ -z "${!name}" ] && missing="$missing $name"
           done
           if [ -n "$missing" ]; then
-            echo "::error::Missing GitHub secrets:$missing. Add them in Settings > Secrets and variables > Actions (see dev/deploy/DEPLOYMENT.md step 3)."
+            echo "::error::Missing GitHub secrets:$missing. Add them in Settings > Secrets and variables > Actions (see dev/deploy/DEPLOYMENT.md)."
             exit 1
           fi
 
@@ -59,118 +63,53 @@ jobs:
           npm ci --no-audit --no-fund
           npm run production
 
-      - name: Set up and test SSH connection
-        env:
-          RAW_HOST: ${{ secrets.SSH_HOST }}
-          RAW_PORT: ${{ secrets.SSH_PORT }}
-          RAW_USER: ${{ secrets.SSH_USER }}
-          RAW_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
-          RAW_PATH: ${{ secrets.DEPLOY_PATH }}
-          KEY_PASSPHRASE: ${{ secrets.SSH_KEY_PASSPHRASE }}
+      - name: Package release.zip
         run: |
-          # Tidy common copy-paste problems: spaces, "https://", ":2083", trailing slashes, Windows line endings.
-          HOST=$(echo "$RAW_HOST" | tr -d '[:space:]' | sed -E 's#^[a-zA-Z]+://##; s#/.*$##; s#:[0-9]+$##')
-          PORT=$(echo "${RAW_PORT:-22}" | tr -cd '0-9')
-          USER_NAME=$(echo "$RAW_USER" | tr -d '[:space:]')
-          DPATH=$(echo "$RAW_PATH" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//; s#/+$##')
-          echo "DEPLOY_PATH=$DPATH" >> "$GITHUB_ENV"
-          echo "Connecting on port $PORT"
+          rm -f bootstrap/cache/*.php
+          # App code, libraries and built assets (no secrets, tests or dev tooling).
+          zip -qr release.zip . \
+            -x '.git/*' '.github/*' '.forgejo/*' 'node_modules/*' 'tests/*' \
+               '.env' 'release.zip' 'storage/*' 'public/uploads/*' 'themes/*'
+          # Empty folder structure for storage/uploads/themes (only placeholder files from git).
+          git ls-files storage public/uploads themes | zip -q release.zip -@
+          ls -lh release.zip
 
-          mkdir -p ~/.ssh
-          printf '%s\n' "$RAW_KEY" | tr -d '\r' > ~/.ssh/deploy_key
-          chmod 600 ~/.ssh/deploy_key
-          # cPanel forces a password on generated keys: remove it here (only on this temporary GitHub machine).
-          if [ -n "$KEY_PASSPHRASE" ]; then
-            if ! ssh-keygen -p -P "$KEY_PASSPHRASE" -N "" -f ~/.ssh/deploy_key > /dev/null 2>&1; then
-              echo "::error::Could not unlock SSH_PRIVATE_KEY with SSH_KEY_PASSPHRASE. Check the password is the one used when generating the key in cPanel, and that the whole key was copied (BEGIN to END lines)."
-              exit 1
+      - name: Upload by FTP
+        env:
+          FTP_SERVER: ${{ secrets.FTP_SERVER }}
+          FTP_USERNAME: ${{ secrets.FTP_USERNAME }}
+          FTP_PASSWORD: ${{ secrets.FTP_PASSWORD }}
+        run: |
+          sudo apt-get install -y -qq lftp > /dev/null
+          HOST=$(echo "$FTP_SERVER" | tr -d '[:space:]' | sed -E 's#^[a-zA-Z]+://##; s#/.*$##')
+          # The FTP account's home folder must be the app folder (/home/USER/alain-docs).
+          lftp -u "$FTP_USERNAME","$FTP_PASSWORD" "$HOST" <<'LFTP'
+          set ftp:ssl-allow yes
+          set ssl:verify-certificate no
+          set net:max-retries 2
+          set net:timeout 30
+          mkdir -fp deploy
+          mkdir -fp public
+          put -O public public/deploy-hook.php
+          put -O deploy release.zip
+          bye
+          LFTP
+
+      - name: Unpack on server and update database
+        env:
+          DEPLOY_HOOK_TOKEN: ${{ secrets.DEPLOY_HOOK_TOKEN }}
+        run: |
+          set +e
+          RESPONSE=$(curl -sS -X POST -H "X-Deploy-Token: $DEPLOY_HOOK_TOKEN" --max-time 900 \
+            -w "\nHTTP %{http_code}" "$SITE_URL/deploy-hook.php")
+          echo "$RESPONSE"
+          if ! echo "$RESPONSE" | grep -q "DEPLOY OK"; then
+            if echo "$RESPONSE" | grep -q "HTTP 404"; then
+              echo "::error::The site answered 404: DEPLOY_HOOK_TOKEN is missing (or under 20 characters) in the server's .env, or the subdomain's document root isn't alain-docs/public."
+            elif echo "$RESPONSE" | grep -q "HTTP 403"; then
+              echo "::error::Token mismatch: DEPLOY_HOOK_TOKEN in the server's .env must be exactly the same as the GitHub secret."
+            else
+              echo "::error::The deploy hook did not finish. See the response above."
             fi
-          fi
-          if ! ssh-keygen -y -P "" -f ~/.ssh/deploy_key > /dev/null 2>&1; then
-            echo "::error::SSH_PRIVATE_KEY is not a valid private key. Copy the WHOLE private key from cPanel (BEGIN to END lines). If the key has a password, add it as secret SSH_KEY_PASSPHRASE."
             exit 1
           fi
-
-          if ! timeout 20 bash -c "</dev/tcp/$HOST/$PORT" 2>/dev/null; then
-            echo "::error::Cannot reach the server (SSH_HOST) on port $PORT. Check: (1) SSH_HOST is your server IP or hostname only, (2) your host's SSH port - many shared hosts don't use 22 (e.g. Hostinger 65002, Namecheap 21098); add it as secret SSH_PORT, (3) SSH access is enabled for your cPanel account."
-            exit 1
-          fi
-          ssh-keyscan -p "$PORT" -H "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
-
-          cat > ~/.ssh/config <<CFG
-          Host deploy
-            HostName $HOST
-            Port $PORT
-            User $USER_NAME
-            IdentityFile ~/.ssh/deploy_key
-            IdentitiesOnly yes
-            BatchMode yes
-            ServerAliveInterval 30
-          CFG
-
-          if ! ssh deploy true; then
-            echo "::error::The server refused the login. Check: (1) SSH_USER is your exact cPanel username, (2) the key is AUTHORIZED in cPanel > SSH Access > Manage SSH Keys > Public Keys > Manage > Authorize."
-            exit 1
-          fi
-          echo "SSH connection OK"
-
-      - name: Safety check on deploy folder
-        run: |
-          # The upload removes files that aren't in this repo, so it must only ever target the app's own folder.
-          case "$DEPLOY_PATH" in
-            ""|"/"|"~"|*public_html|*www)
-              echo "::error::DEPLOY_PATH '$DEPLOY_PATH' is not allowed. It must be a dedicated folder like /home/USER/alain-docs"; exit 1 ;;
-          esac
-          if [[ "$DEPLOY_PATH" != /* ]]; then
-            echo "::error::DEPLOY_PATH must be a full path starting with /, like /home/USER/alain-docs"; exit 1
-          fi
-          if [[ "$DEPLOY_PATH" =~ ^/home[0-9]*/[^/]+$ ]]; then
-            echo "::error::DEPLOY_PATH must not be your home folder itself. Use a sub-folder like /home/USER/alain-docs"; exit 1
-          fi
-
-      - name: Upload files to server
-        run: |
-          # Code is mirrored (old files removed); the excluded paths below are never touched on the server.
-          rsync -az --delete -e ssh \
-            --exclude='/public/.htaccess' \
-            --exclude='/public/.well-known/' \
-            --exclude='/public/.user.ini' \
-            --exclude='/public/php.ini' \
-            --exclude='error_log' \
-            --exclude='.git/' \
-            --exclude='.github/' \
-            --exclude='.forgejo/' \
-            --exclude='node_modules/' \
-            --exclude='tests/' \
-            --exclude='.env' \
-            --exclude='/storage/' \
-            --exclude='/public/uploads/' \
-            --exclude='/themes/' \
-            --exclude='/bootstrap/cache/*.php' \
-            ./ "deploy:$DEPLOY_PATH/"
-
-          # First deploy only: create the storage / uploads / themes folder structure (existing files are kept).
-          rsync -az --ignore-existing -e ssh ./storage ./themes "deploy:$DEPLOY_PATH/"
-          rsync -az --ignore-existing -e ssh ./public/uploads ./public/.htaccess "deploy:$DEPLOY_PATH/public/"
-
-      - name: Update database and clear caches
-        env:
-          PHP_BIN: ${{ vars.PHP_BIN }}
-        run: |
-          ssh deploy bash -s -- "$DEPLOY_PATH" "${PHP_BIN:-/opt/cpanel/ea-php82/root/usr/bin/php}" "${{ github.sha }}" <<'REMOTE'
-          set -e
-          cd "$1"
-          PHP_BIN="$2"
-          if [ ! -x "$PHP_BIN" ]; then PHP_BIN=php; fi
-          if [ ! -f .env ]; then
-            echo "::error::Files uploaded, but there is no .env file on the server yet. Follow dev/deploy/DEPLOYMENT.md step 4, then re-run this workflow."
-            exit 1
-          fi
-          # First deploy: create the app's secret key if .env still has the placeholder.
-          if ! grep -qE '^APP_KEY=base64:' .env; then
-            "$PHP_BIN" artisan key:generate --force
-          fi
-          "$PHP_BIN" artisan migrate --force
-          "$PHP_BIN" artisan optimize:clear
-          echo "Deployed commit $3"
-          REMOTE
