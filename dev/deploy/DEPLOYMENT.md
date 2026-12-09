@@ -36,7 +36,7 @@ The app will live in `/home/USER/alain-docs`. Use a folder used by nothing else:
 
 ### 3. Create an SSH key for GitHub (cPanel → SSH Access → Manage SSH Keys)
 
-1. **Generate a New Key**, leave the passphrase **empty** (GitHub can't type one), key type RSA 4096.
+1. **Generate a New Key** (key type RSA 4096). cPanel requires a password: note it down, it goes into the `SSH_KEY_PASSPHRASE` secret.
 2. Back in the list, under *Public Keys*, click **Manage → Authorize**.
 3. Under *Private Keys*, click **View/Download** and copy the whole private key text.
 
@@ -46,6 +46,7 @@ Then on GitHub: **repository → Settings → Secrets and variables → Actions 
 |---|---|
 | `SSH_HOST` | your server hostname or IP (shown in cPanel's right sidebar, "Shared IP Address" or server name) |
 | `SSH_PORT` | *optional*: only if your host's SSH port isn't `22` (some use e.g. `2222`, check with your host) |
+| `SSH_KEY_PASSPHRASE` | the key's password, if cPanel made you set one (cPanel usually requires it). The deploy unlocks the key with it. |
 | `SSH_USER` | your cPanel username |
 | `SSH_PRIVATE_KEY` | the full private key text from step 3 |
 | `DEPLOY_PATH` | `/home/USER/alain-docs` (no trailing slash) |

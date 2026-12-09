@@ -66,6 +66,7 @@ jobs:
           RAW_USER: ${{ secrets.SSH_USER }}
           RAW_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
           RAW_PATH: ${{ secrets.DEPLOY_PATH }}
+          KEY_PASSPHRASE: ${{ secrets.SSH_KEY_PASSPHRASE }}
         run: |
           # Tidy common copy-paste problems: spaces, "https://", ":2083", trailing slashes, Windows line endings.
           HOST=$(echo "$RAW_HOST" | tr -d '[:space:]' | sed -E 's#^[a-zA-Z]+://##; s#/.*$##; s#:[0-9]+$##')
@@ -78,8 +79,15 @@ jobs:
           mkdir -p ~/.ssh
           printf '%s\n' "$RAW_KEY" | tr -d '\r' > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
-          if ! ssh-keygen -y -f ~/.ssh/deploy_key > /dev/null 2>&1; then
-            echo "::error::SSH_PRIVATE_KEY is not a valid private key. Copy the WHOLE private key from cPanel (BEGIN to END lines). If the key has a passphrase, generate a new one without a passphrase."
+          # cPanel forces a password on generated keys: remove it here (only on this temporary GitHub machine).
+          if [ -n "$KEY_PASSPHRASE" ]; then
+            if ! ssh-keygen -p -P "$KEY_PASSPHRASE" -N "" -f ~/.ssh/deploy_key > /dev/null 2>&1; then
+              echo "::error::Could not unlock SSH_PRIVATE_KEY with SSH_KEY_PASSPHRASE. Check the password is the one used when generating the key in cPanel, and that the whole key was copied (BEGIN to END lines)."
+              exit 1
+            fi
+          fi
+          if ! ssh-keygen -y -P "" -f ~/.ssh/deploy_key > /dev/null 2>&1; then
+            echo "::error::SSH_PRIVATE_KEY is not a valid private key. Copy the WHOLE private key from cPanel (BEGIN to END lines). If the key has a password, add it as secret SSH_KEY_PASSPHRASE."
             exit 1
           fi
 
