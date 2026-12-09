@@ -70,7 +70,7 @@ Optional, under the **Variables** tab: `PHP_BIN`. Only needed if your host's PHP
    DB_PASSWORD=the-password-from-step-1
    ```
    Optional email settings (`MAIL_*`) can be filled in too.
-4. Back in Terminal:
+4. (Automatic) The deploy creates the APP_KEY itself on the first run. To do it by hand instead, in cPanel Terminal:
    ```bash
    /opt/cpanel/ea-php82/root/usr/bin/php artisan key:generate --force
    ```

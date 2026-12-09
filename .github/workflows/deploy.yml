@@ -158,6 +158,10 @@ jobs:
             echo "::error::Files uploaded, but there is no .env file on the server yet. Follow dev/deploy/DEPLOYMENT.md step 4, then re-run this workflow."
             exit 1
           fi
+          # First deploy: create the app's secret key if .env still has the placeholder.
+          if ! grep -qE '^APP_KEY=base64:' .env; then
+            "$PHP_BIN" artisan key:generate --force
+          fi
           "$PHP_BIN" artisan migrate --force
           "$PHP_BIN" artisan optimize:clear
           echo "Deployed commit $3"
