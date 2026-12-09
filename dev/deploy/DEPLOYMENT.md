@@ -4,79 +4,72 @@ Every push to the `main` branch on GitHub runs `.github/workflows/deploy.yml`, w
 
 1. installs the PHP libraries and applies the PHP 8.2 patch (`dev/deploy/patch-php82.php`),
 2. builds the CSS/JS,
-3. uploads everything to the server over SSH,
-4. runs database updates (`artisan migrate`) and clears caches.
+3. packs everything into one `release.zip` and uploads it by **FTP** to `alain-docs/deploy/`,
+4. calls `https://docs.alaintesting.com.my/deploy-hook.php` (`public/deploy-hook.php`), which unpacks the
+   zip over the app, creates the APP_KEY on the first run, runs database updates and clears caches.
 
-On the server it never touches: `.env`, `storage/`, `public/uploads/`, `themes/`, and cPanel's own files in `public/` (`.htaccess`, `.well-known`, `.user.ini`).
+SSH isn't used because the host's SSH port isn't reachable from GitHub.
 
-You can watch each deployment in the repository's **Actions** tab. A deploy takes about 2–4 minutes.
+The hook never overwrites `.env` or cPanel's files in `public/` (`.htaccess`, `.user.ini`, `php.ini`).
+`storage/` and `public/uploads/` (user uploads) are not in the zip, except for their empty folder structure.
+
+You can watch each deployment in the repository's **Actions** tab.
 
 ---
 
+## Server layout
+
+| What | Where |
+|---|---|
+| App folder | `/home/alaintes/alain-docs` |
+| Subdomain `docs.alaintesting.com.my` document root | `alain-docs/public` |
+| Settings (database etc.) | `/home/alaintes/alain-docs/.env` (only on the server, never in Git) |
+| PHP version (MultiPHP Manager / Select PHP Version) | 8.2, with the `zip`, `gd`, `mbstring`, `pdo_mysql`, `fileinfo`, `curl`, `dom`, `xml` extensions |
+
 ## One-time setup
 
-Replace `USER` with your cPanel username and `docs.example.com` with your subdomain.
-
-### 1. Create the database (cPanel → MySQL® Databases)
-
-- Create a database, e.g. `USER_alain`.
-- Create a user with a strong password, e.g. `USER_alain`.
-- Add the user to the database with **ALL PRIVILEGES**.
-
-### 2. Create the subdomain (cPanel → Domains → Create a New Domain / Subdomains)
-
-- Domain: `docs.example.com`
-- **Document root: `alain-docs/public`** (this matters: the site must be served from the app's `public` folder)
-- Then in **MultiPHP Manager**, set that subdomain to **PHP 8.2**.
-- If you have **Select PHP Version** (CloudLinux), make sure these extensions are ticked:
-  `curl, dom, fileinfo, gd, mbstring, openssl, pdo_mysql, xml, zip`.
-- Run **SSL/TLS Status → Run AutoSSL** so the subdomain gets HTTPS.
-
-The app will live in `/home/USER/alain-docs`. Use a folder used by nothing else: the deploy removes files in it that aren't part of the project.
-
-### 3. Create an SSH key for GitHub (cPanel → SSH Access → Manage SSH Keys)
-
-1. **Generate a New Key** (key type RSA 4096). cPanel requires a password: note it down, it goes into the `SSH_KEY_PASSPHRASE` secret.
-2. Back in the list, under *Public Keys*, click **Manage → Authorize**.
-3. Under *Private Keys*, click **View/Download** and copy the whole private key text.
-
-Then on GitHub: **repository → Settings → Secrets and variables → Actions → New repository secret**, and add:
-
-| Secret | Value |
-|---|---|
-| `SSH_HOST` | your server hostname or IP (shown in cPanel's right sidebar, "Shared IP Address" or server name) |
-| `SSH_PORT` | *optional*: only if your host's SSH port isn't `22` (some use e.g. `2222`, check with your host) |
-| `SSH_KEY_PASSPHRASE` | the key's password, if cPanel made you set one (cPanel usually requires it). The deploy unlocks the key with it. |
-| `SSH_USER` | your cPanel username |
-| `SSH_PRIVATE_KEY` | the full private key text from step 3 |
-| `DEPLOY_PATH` | `/home/USER/alain-docs` (no trailing slash) |
-
-Optional, under the **Variables** tab: `PHP_BIN`. Only needed if your host's PHP 8.2 isn't at `/opt/cpanel/ea-php82/root/usr/bin/php`. You can check this in cPanel → Terminal with `ls /opt/cpanel/ea-php82/root/usr/bin/php`.
-
-### 4. First deploy and the `.env` file
-
-1. Push to `main` (or go to **Actions → Deploy to cPanel → Run workflow**).
-   The first run uploads the files and then **stops on purpose** with "No .env file on the server yet".
-2. In cPanel → **Terminal**:
-   ```bash
-   cd ~/alain-docs
-   cp .env.example .env
+1. **Database:** cPanel → MySQL® Databases: create the database and user, and give the user ALL PRIVILEGES.
+2. **Subdomain:** document root `alain-docs/public`.
+3. **FTP account:** cPanel → FTP Accounts → Add FTP Account:
+   - Log in: e.g. `deploy` (cPanel makes it `deploy@alaintesting.com.my`)
+   - Password: a strong one
+   - **Directory: `alain-docs`** (this folder becomes the FTP account's home, which the workflow relies on)
+4. **Deploy token:** create a long random password (e.g. with cPanel's Password Generator, 30+ characters).
+   It goes in two places, identical:
+   - the server's `.env`: `DEPLOY_HOOK_TOKEN=the-token`
+   - the GitHub secret `DEPLOY_HOOK_TOKEN`
+5. **`.env`** in `/home/alaintes/alain-docs/`:
    ```
-3. Edit `~/alain-docs/.env` (File Manager → right-click → Edit) and set:
-   ```
-   APP_URL=https://docs.example.com
+   APP_KEY=SomeRandomString
+   APP_URL=https://docs.alaintesting.com.my
+
    DB_HOST=localhost
-   DB_DATABASE=USER_alain
-   DB_USERNAME=USER_alain
-   DB_PASSWORD=the-password-from-step-1
+   DB_DATABASE=alaintes_...
+   DB_USERNAME=alaintes_...
+   DB_PASSWORD="..."
+
+   STORAGE_TYPE=local
+   MAIL_DRIVER=smtp
+   MAIL_FROM_NAME="AL AiN"
+   MAIL_FROM=noreply@alaintesting.com.my
+   MAIL_HOST=localhost
+   MAIL_PORT=587
+
+   DEPLOY_HOOK_TOKEN=the-token
    ```
-   Optional email settings (`MAIL_*`) can be filled in too.
-4. (Automatic) The deploy creates the APP_KEY itself on the first run. To do it by hand instead, in cPanel Terminal:
-   ```bash
-   /opt/cpanel/ea-php82/root/usr/bin/php artisan key:generate --force
-   ```
-5. On GitHub: **Actions → the failed run → Re-run jobs**. This time it creates the database tables.
-6. Open `https://docs.example.com`, log in with `admin@admin.com` / `password`, and **change that email and password immediately** (profile menu → My Account).
+   `APP_KEY` is replaced with a real key automatically on the first deploy.
+6. **GitHub secrets:** repository → Settings → Secrets and variables → Actions:
+
+   | Secret | Value |
+   |---|---|
+   | `FTP_SERVER` | `ftp.alaintesting.com.my`, or the server IP `110.4.45.167` |
+   | `FTP_USERNAME` | the full FTP login, e.g. `deploy@alaintesting.com.my` |
+   | `FTP_PASSWORD` | the FTP account's password |
+   | `DEPLOY_HOOK_TOKEN` | the same token as in `.env` |
+
+   The old `SSH_*` and `DEPLOY_PATH` secrets are no longer used and can be deleted.
+7. Run **Actions → Deploy to cPanel → Run workflow**. Then open the site and log in with
+   `admin@admin.com` / `password`, and **change them immediately**.
 
 ---
 
@@ -92,8 +85,9 @@ Then check the **Actions** tab. Green means the change is live.
 
 ### Notes
 
-- **Never commit `.env`.** It's already in `.gitignore`. Production settings only live in the server's `.env`.
-- **Uploaded images and attachments** live on the server in `public/uploads` and `storage/uploads`. They're not in Git, so back them up along with the database (cPanel → Backup).
-- **Running locally (XAMPP):** after any `composer install` or `composer update`, run
+- **Never commit `.env`.** It's already in `.gitignore`.
+- **Back up uploads and the database** with cPanel → Backup. `public/uploads` and `storage/uploads` aren't in Git.
+- **Old files:** files deleted from the project are not removed from the server automatically, which is harmless in practice.
+- **Running locally (XAMPP):** after `composer install` or `composer update`, run
   `C:\xampp\php\php.exe dev\deploy\patch-php82.php`.
-- **If a deploy fails,** open the failed run in the Actions tab. The red step shows the reason. The site keeps running the previous version unless the failure happened mid-upload.
+- **If a deploy fails,** open the failed run in the Actions tab. The last step prints the server's answer.
