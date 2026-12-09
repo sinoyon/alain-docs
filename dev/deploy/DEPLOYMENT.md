@@ -45,7 +45,7 @@ Then on GitHub: **repository → Settings → Secrets and variables → Actions 
 | Secret | Value |
 |---|---|
 | `SSH_HOST` | your server hostname or IP (shown in cPanel's right sidebar, "Shared IP Address" or server name) |
-| `SSH_PORT` | the SSH port your host uses (often `22`; some hosts use e.g. `2222`, check with your host) |
+| `SSH_PORT` | *optional*: only if your host's SSH port isn't `22` (some use e.g. `2222`, check with your host) |
 | `SSH_USER` | your cPanel username |
 | `SSH_PRIVATE_KEY` | the full private key text from step 3 |
 | `DEPLOY_PATH` | `/home/USER/alain-docs` (no trailing slash) |

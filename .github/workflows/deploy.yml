@@ -16,8 +16,24 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
+      - name: Check deployment secrets are set
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+        run: |
+          missing=""
+          for name in SSH_HOST SSH_USER SSH_PRIVATE_KEY DEPLOY_PATH; do
+            [ -z "${!name}" ] && missing="$missing $name"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::Missing GitHub secrets:$missing. Add them in Settings > Secrets and variables > Actions (see dev/deploy/DEPLOYMENT.md step 3)."
+            exit 1
+          fi
+
       - name: Check out code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up PHP 8.2 (same as the server)
         uses: shivammathur/setup-php@v2
@@ -33,7 +49,7 @@ jobs:
         run: php dev/deploy/patch-php82.php
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
           node-version: '22'
           cache: npm
@@ -48,7 +64,7 @@ jobs:
           mkdir -p ~/.ssh
           echo "${{ secrets.SSH_PRIVATE_KEY }}" > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
-          ssh-keyscan -p "${{ secrets.SSH_PORT }}" -H "${{ secrets.SSH_HOST }}" >> ~/.ssh/known_hosts
+          ssh-keyscan -p "${{ secrets.SSH_PORT || 22 }}" -H "${{ secrets.SSH_HOST }}" >> ~/.ssh/known_hosts
 
       - name: Safety check on deploy folder
         env:
@@ -65,7 +81,7 @@ jobs:
 
       - name: Upload files to server
         env:
-          SSH_CMD: ssh -i ~/.ssh/deploy_key -p ${{ secrets.SSH_PORT }}
+          SSH_CMD: ssh -i ~/.ssh/deploy_key -p ${{ secrets.SSH_PORT || 22 }}
         run: |
           # Code is mirrored (old files removed); the excluded paths below are never touched on the server.
           rsync -az --delete -e "$SSH_CMD" \
@@ -92,7 +108,7 @@ jobs:
 
       - name: Update database and clear caches
         run: |
-          ssh -i ~/.ssh/deploy_key -p "${{ secrets.SSH_PORT }}" "${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}" bash -s <<'REMOTE'
+          ssh -i ~/.ssh/deploy_key -p "${{ secrets.SSH_PORT || 22 }}" "${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}" bash -s <<'REMOTE'
           set -e
           cd "${{ secrets.DEPLOY_PATH }}"
           PHP_BIN="${{ vars.PHP_BIN }}"
