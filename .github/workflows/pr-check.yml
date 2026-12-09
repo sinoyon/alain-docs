@@ -27,9 +27,9 @@ jobs:
       - name: Patch libraries for PHP 8.2
         run: php dev/deploy/patch-php82.php
 
-      - name: Check all app PHP files parse on PHP 8.2
+      - name: Check all app PHP files parse on PHP 8.2 (Blade templates are checked by booting the app)
         run: |
-          find app routes database bootstrap public lang resources/views -name '*.php' -print0 \
+          find app routes database bootstrap public lang -name '*.php' -not -path 'public/libs/*' -print0 \
             | xargs -0 -n1 -P4 php -l > /dev/null
 
       - name: Check the app boots
@@ -37,6 +37,7 @@ jobs:
           cp .env.example .env
           php artisan key:generate --force
           php artisan --version
+          php artisan view:cache   # compiles every Blade template, so template errors fail the check
 
       - name: Set up Node.js
         uses: actions/setup-node@v5
