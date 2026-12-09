@@ -68,7 +68,7 @@ jobs:
           rm -f bootstrap/cache/*.php
           # App code, libraries and built assets (no secrets, tests or dev tooling).
           zip -qr release.zip . \
-            -x '.git/*' '.github/*' '.forgejo/*' 'node_modules/*' 'tests/*' \
+            -x '.git/*' '.github/*' 'node_modules/*' 'tests/*' \
                '.env' 'release.zip' 'storage/*' 'public/uploads/*' 'themes/*'
           # Empty folder structure for storage/uploads/themes (only placeholder files from git).
           git ls-files storage public/uploads themes | zip -q release.zip -@
