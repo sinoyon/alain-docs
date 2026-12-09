@@ -59,32 +59,71 @@ jobs:
           npm ci --no-audit --no-fund
           npm run production
 
-      - name: Set up SSH key
+      - name: Set up and test SSH connection
+        env:
+          RAW_HOST: ${{ secrets.SSH_HOST }}
+          RAW_PORT: ${{ secrets.SSH_PORT }}
+          RAW_USER: ${{ secrets.SSH_USER }}
+          RAW_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          RAW_PATH: ${{ secrets.DEPLOY_PATH }}
         run: |
+          # Tidy common copy-paste problems: spaces, "https://", ":2083", trailing slashes, Windows line endings.
+          HOST=$(echo "$RAW_HOST" | tr -d '[:space:]' | sed -E 's#^[a-zA-Z]+://##; s#/.*$##; s#:[0-9]+$##')
+          PORT=$(echo "${RAW_PORT:-22}" | tr -cd '0-9')
+          USER_NAME=$(echo "$RAW_USER" | tr -d '[:space:]')
+          DPATH=$(echo "$RAW_PATH" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//; s#/+$##')
+          echo "DEPLOY_PATH=$DPATH" >> "$GITHUB_ENV"
+          echo "Connecting on port $PORT"
+
           mkdir -p ~/.ssh
-          echo "${{ secrets.SSH_PRIVATE_KEY }}" > ~/.ssh/deploy_key
+          printf '%s\n' "$RAW_KEY" | tr -d '\r' > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
-          ssh-keyscan -p "${{ secrets.SSH_PORT || 22 }}" -H "${{ secrets.SSH_HOST }}" >> ~/.ssh/known_hosts
+          if ! ssh-keygen -y -f ~/.ssh/deploy_key > /dev/null 2>&1; then
+            echo "::error::SSH_PRIVATE_KEY is not a valid private key. Copy the WHOLE private key from cPanel (BEGIN to END lines). If the key has a passphrase, generate a new one without a passphrase."
+            exit 1
+          fi
+
+          if ! timeout 20 bash -c "</dev/tcp/$HOST/$PORT" 2>/dev/null; then
+            echo "::error::Cannot reach the server (SSH_HOST) on port $PORT. Check: (1) SSH_HOST is your server IP or hostname only, (2) your host's SSH port - many shared hosts don't use 22 (e.g. Hostinger 65002, Namecheap 21098); add it as secret SSH_PORT, (3) SSH access is enabled for your cPanel account."
+            exit 1
+          fi
+          ssh-keyscan -p "$PORT" -H "$HOST" >> ~/.ssh/known_hosts 2>/dev/null
+
+          cat > ~/.ssh/config <<CFG
+          Host deploy
+            HostName $HOST
+            Port $PORT
+            User $USER_NAME
+            IdentityFile ~/.ssh/deploy_key
+            IdentitiesOnly yes
+            BatchMode yes
+            ServerAliveInterval 30
+          CFG
+
+          if ! ssh deploy true; then
+            echo "::error::The server refused the login. Check: (1) SSH_USER is your exact cPanel username, (2) the key is AUTHORIZED in cPanel > SSH Access > Manage SSH Keys > Public Keys > Manage > Authorize."
+            exit 1
+          fi
+          echo "SSH connection OK"
 
       - name: Safety check on deploy folder
-        env:
-          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
         run: |
           # The upload removes files that aren't in this repo, so it must only ever target the app's own folder.
           case "$DEPLOY_PATH" in
-            ""|"/"|"~"|*public_html|*public_html/|*www|*www/)
+            ""|"/"|"~"|*public_html|*www)
               echo "::error::DEPLOY_PATH '$DEPLOY_PATH' is not allowed. It must be a dedicated folder like /home/USER/alain-docs"; exit 1 ;;
           esac
-          if [[ "$DEPLOY_PATH" =~ ^/home[0-9]*/[^/]+/?$ ]]; then
+          if [[ "$DEPLOY_PATH" != /* ]]; then
+            echo "::error::DEPLOY_PATH must be a full path starting with /, like /home/USER/alain-docs"; exit 1
+          fi
+          if [[ "$DEPLOY_PATH" =~ ^/home[0-9]*/[^/]+$ ]]; then
             echo "::error::DEPLOY_PATH must not be your home folder itself. Use a sub-folder like /home/USER/alain-docs"; exit 1
           fi
 
       - name: Upload files to server
-        env:
-          SSH_CMD: ssh -i ~/.ssh/deploy_key -p ${{ secrets.SSH_PORT || 22 }}
         run: |
           # Code is mirrored (old files removed); the excluded paths below are never touched on the server.
-          rsync -az --delete -e "$SSH_CMD" \
+          rsync -az --delete -e ssh \
             --exclude='/public/.htaccess' \
             --exclude='/public/.well-known/' \
             --exclude='/public/.user.ini' \
@@ -100,24 +139,26 @@ jobs:
             --exclude='/public/uploads/' \
             --exclude='/themes/' \
             --exclude='/bootstrap/cache/*.php' \
-            ./ "${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}:${{ secrets.DEPLOY_PATH }}/"
+            ./ "deploy:$DEPLOY_PATH/"
 
           # First deploy only: create the storage / uploads / themes folder structure (existing files are kept).
-          rsync -az --ignore-existing -e "$SSH_CMD" ./storage ./themes "${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}:${{ secrets.DEPLOY_PATH }}/"
-          rsync -az --ignore-existing -e "$SSH_CMD" ./public/uploads ./public/.htaccess "${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}:${{ secrets.DEPLOY_PATH }}/public/"
+          rsync -az --ignore-existing -e ssh ./storage ./themes "deploy:$DEPLOY_PATH/"
+          rsync -az --ignore-existing -e ssh ./public/uploads ./public/.htaccess "deploy:$DEPLOY_PATH/public/"
 
       - name: Update database and clear caches
+        env:
+          PHP_BIN: ${{ vars.PHP_BIN }}
         run: |
-          ssh -i ~/.ssh/deploy_key -p "${{ secrets.SSH_PORT || 22 }}" "${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}" bash -s <<'REMOTE'
+          ssh deploy bash -s -- "$DEPLOY_PATH" "${PHP_BIN:-/opt/cpanel/ea-php82/root/usr/bin/php}" "${{ github.sha }}" <<'REMOTE'
           set -e
-          cd "${{ secrets.DEPLOY_PATH }}"
-          PHP_BIN="${{ vars.PHP_BIN }}"
-          PHP_BIN="${PHP_BIN:-/opt/cpanel/ea-php82/root/usr/bin/php}"
+          cd "$1"
+          PHP_BIN="$2"
+          if [ ! -x "$PHP_BIN" ]; then PHP_BIN=php; fi
           if [ ! -f .env ]; then
-            echo "::error::No .env file on the server yet. Follow dev/deploy/DEPLOYMENT.md step 4, then re-run this workflow."
+            echo "::error::Files uploaded, but there is no .env file on the server yet. Follow dev/deploy/DEPLOYMENT.md step 4, then re-run this workflow."
             exit 1
           fi
           "$PHP_BIN" artisan migrate --force
           "$PHP_BIN" artisan optimize:clear
-          echo "Deployed commit ${{ github.sha }}"
+          echo "Deployed commit $3"
           REMOTE
