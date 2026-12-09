@@ -1,0 +1,50 @@
+# Runs on every pull request: checks the app still builds and its PHP parses on PHP 8.2 (the server's version).
+# It never deploys and uses no secrets. Deployment happens only when the PR is merged into main (deploy.yml).
+
+name: PR build check
+
+on:
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v5
+
+      - name: Set up PHP 8.2 (same as the server)
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.2'
+          extensions: curl, dom, fileinfo, gd, mbstring, xml, zip, pdo_mysql
+          tools: composer:v2
+
+      - name: Install PHP libraries
+        run: composer install --no-dev --optimize-autoloader --no-interaction --prefer-dist --ignore-platform-reqs
+
+      - name: Patch libraries for PHP 8.2
+        run: php dev/deploy/patch-php82.php
+
+      - name: Check all app PHP files parse on PHP 8.2
+        run: |
+          find app routes database bootstrap public lang resources/views -name '*.php' -print0 \
+            | xargs -0 -n1 -P4 php -l > /dev/null
+
+      - name: Check the app boots
+        run: |
+          cp .env.example .env
+          php artisan key:generate --force
+          php artisan --version
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Build frontend (CSS / JS)
+        run: |
+          npm ci --no-audit --no-fund
+          npm run production
