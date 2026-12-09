@@ -1,10 +1,15 @@
-**Warning:**
+## What does this change?
 
-This project has migrated to Codeberg:
-https://codeberg.org/bookstack/bookstack
+<!-- A short description of the change and why it's needed. -->
 
-Please open pull requests here instead.
+## How was it tested?
 
-ANY PULL REQUESTS OPENED HERE WILL BE CLOSED WITHOUT COMMENT OR MERGE.
+<!-- e.g. "Tested locally on XAMPP: created a page, uploaded an image" -->
 
----
+## Checklist
+
+- [ ] Tested locally (`php artisan serve`)
+- [ ] Includes a database migration (runs automatically on deploy)
+- [ ] No passwords, keys or `.env` values in the code
+
+> Merging into `main` deploys to production (https://docs.alaintesting.com.my) automatically.
