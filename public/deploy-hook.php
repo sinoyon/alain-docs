@@ -12,12 +12,25 @@ $zipPath = $appRoot . '/deploy/release.zip';
 
 header('Content-Type: text/plain; charset=utf-8');
 header('Cache-Control: no-store');
+// Hold all output until the end, so an error status set by deployFail() still reaches the client
+// (once any text has been sent, PHP can no longer change the HTTP status).
+ob_start();
 
 function deployFail(int $code, string $message): never
 {
     http_response_code($code);
     echo $message . "\n";
     exit;
+}
+
+function lastErrorMessage(): string
+{
+    return error_get_last()['message'] ?? 'unknown error';
+}
+
+function ensureDir(string $dir): bool
+{
+    return is_dir($dir) || @mkdir($dir, 0755, true) || is_dir($dir);
 }
 
 function readEnvValue(string $envFile, string $key): string
@@ -62,8 +75,19 @@ if (is_file($zipPath)) {
 
     // Files that belong to the server and must never be overwritten if they already exist.
     $keepIfExists = ['.env', 'public/.htaccess', 'public/.user.ini', 'public/php.ini'];
-    $written = 0;
 
+    // Unpacking happens in two phases so that a failure can't leave a mix of old and new code:
+    // 1. every file is written next to its target as "<file>.deploytmp" (the live site is untouched);
+    // 2. only if all of them were written completely, each one is renamed over its target.
+    // Any temporary file still listed in $pending when the script ends (e.g. after deployFail) is removed.
+    $pending = []; // target path => temporary path
+    register_shutdown_function(function () use (&$pending) {
+        foreach ($pending as $tmp) {
+            @unlink($tmp);
+        }
+    });
+
+    // --- Phase 1: extract to temporary files ---
     for ($i = 0; $i < $zip->numFiles; $i++) {
         $name = $zip->getNameIndex($i);
         if ($name === false || str_contains($name, '..') || str_starts_with($name, '/')) {
@@ -71,31 +95,54 @@ if (is_file($zipPath)) {
         }
         $target = $appRoot . '/' . $name;
         if (str_ends_with($name, '/')) {
-            if (!is_dir($target)) {
-                mkdir($target, 0755, true);
+            if (!ensureDir($target)) {
+                deployFail(500, "ERROR: could not create folder {$name}: " . lastErrorMessage() . "\nNothing was changed, the site still runs the previous release.");
             }
             continue;
         }
         if (in_array($name, $keepIfExists, true) && file_exists($target)) {
             continue;
         }
-        $dir = dirname($target);
-        if (!is_dir($dir)) {
-            mkdir($dir, 0755, true);
+        if (!ensureDir(dirname($target))) {
+            deployFail(500, "ERROR: could not create the folder for {$name}: " . lastErrorMessage() . "\nNothing was changed, the site still runs the previous release.");
         }
+
+        $tmp = $target . '.deploytmp';
         $stream = $zip->getStream($name);
         if ($stream === false) {
-            deployFail(500, "ERROR: could not read {$name} from the release");
+            deployFail(500, "ERROR: could not read {$name} from the release\nNothing was changed, the site still runs the previous release.");
         }
-        $tmp = $target . '.deploytmp';
-        $out = fopen($tmp, 'wb');
-        stream_copy_to_stream($stream, $out);
-        fclose($out);
+        $out = @fopen($tmp, 'wb');
+        if ($out === false) {
+            fclose($stream);
+            deployFail(500, "ERROR: could not write {$name}: " . lastErrorMessage() . "\nNothing was changed, the site still runs the previous release.");
+        }
+        $pending[$target] = $tmp;
+        $copied = stream_copy_to_stream($stream, $out);
+        $closed = fclose($out);
         fclose($stream);
-        rename($tmp, $target);
-        $written++;
+
+        // Comparing with the size recorded in the zip also catches a write cut short (e.g. a full disk).
+        $expectedSize = $zip->statIndex($i)['size'] ?? null;
+        if ($copied === false || !$closed || $copied !== $expectedSize) {
+            deployFail(500, "ERROR: could not write all of {$name} (wrote " . var_export($copied, true) . " of {$expectedSize} bytes). Is the disk full?\nNothing was changed, the site still runs the previous release.");
+        }
     }
     $zip->close();
+
+    // --- Phase 2: move the new files into place ---
+    $total = count($pending);
+    $written = 0;
+    foreach ($pending as $target => $tmp) {
+        if (!@rename($tmp, $target)) {
+            $name = substr($target, strlen($appRoot) + 1);
+            deployFail(500, "ERROR: could not replace {$name}: " . lastErrorMessage() . "\nThe deploy is INCOMPLETE ({$written} of {$total} files replaced). Fix the cause and run the workflow again.");
+        }
+        unset($pending[$target]);
+        $written++;
+    }
+
+    // Only remove the release once it is fully applied, so a failed deploy can simply be re-run.
     unlink($zipPath);
     echo "Unpacked {$written} files\n";
 } else {
