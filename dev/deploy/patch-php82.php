@@ -14,7 +14,11 @@ if (!is_dir($vendor)) {
     exit(1);
 }
 
-$pattern = '/^(\s*(?:final\s+)?(?:public|protected|private)\s+(?:final\s+)?const\s+)\??[A-Za-z_\\\\|]+\s+([A-Za-z_][A-Za-z0-9_]*\s*=)/m';
+// Matches "<modifiers> const <type> NAME =" and keeps everything except the type.
+// Modifiers (final/public/protected/private) are optional: "const string FOO = ..." is valid in PHP 8.3 too.
+// Types may be nullable (?int), union (int|string), intersection (A&B) or DNF ((A&B)|null).
+// An untyped "const FOO = 1" is not matched, because FOO is followed by "=", not by a second name.
+$pattern = '/^(\s*(?:(?:final|public|protected|private)\s+)*const\s+)\??[A-Za-z0-9_\\\\|&()]+\s+([A-Za-z_][A-Za-z0-9_]*\s*=)/m';
 $patched = 0;
 
 $files = new RecursiveIteratorIterator(new RecursiveDirectoryIterator($vendor, FilesystemIterator::SKIP_DOTS));

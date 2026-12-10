@@ -75,13 +75,21 @@ You can watch each deployment in the repository's **Actions** tab.
 
 ## Day to day
 
+Never push to `main` directly: every change goes through a pull request (see the README's
+*Development workflow*).
+
 ```bash
+git checkout main
+git pull
+git checkout -b fix/short-description
+# ...make and test the change...
 git add -A
 git commit -m "Describe the change"
-git push
+git push -u origin fix/short-description
 ```
 
-Then check the **Actions** tab. Green means the change is live.
+Open a pull request into `main`, wait for the **PR build check** and one approval, then merge.
+The merge starts the deploy: check the **Actions** tab. Green means the change is live.
 
 ### Notes
 
@@ -89,5 +97,6 @@ Then check the **Actions** tab. Green means the change is live.
 - **Back up uploads and the database** with cPanel → Backup. `public/uploads` and `storage/uploads` aren't in Git.
 - **Old files:** files deleted from the project are not removed from the server automatically, which is harmless in practice.
 - **Running locally (XAMPP):** after `composer install` or `composer update`, run
-  `C:\xampp\php\php.exe dev\deploy\patch-php82.php`.
+  `php dev\deploy\patch-php82.php` (or the full path to XAMPP's PHP, e.g. `C:\xampp\php\php.exe`,
+  if `php` isn't on your PATH).
 - **If a deploy fails,** open the failed run in the Actions tab. The last step prints the server's answer.
