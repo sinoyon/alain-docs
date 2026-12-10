@@ -33,6 +33,19 @@ function ensureDir(string $dir): bool
     return is_dir($dir) || @mkdir($dir, 0755, true) || is_dir($dir);
 }
 
+/**
+ * True if $path already holds exactly the content of this zip entry, judged by the size and CRC32 checksum the
+ * zip records for it. Checking the size first means the checksum is only computed for likely matches.
+ */
+function fileMatchesZipEntry(string $path, array $stat): bool
+{
+    if (!is_file($path) || filesize($path) !== $stat['size']) {
+        return false;
+    }
+    $crc = hash_file('crc32b', $path);
+    return $crc !== false && hexdec($crc) === ($stat['crc'] & 0xFFFFFFFF);
+}
+
 function readEnvValue(string $envFile, string $key): string
 {
     if (!is_file($envFile)) {
@@ -77,10 +90,14 @@ if (is_file($zipPath)) {
     $keepIfExists = ['.env', 'public/.htaccess', 'public/.user.ini', 'public/php.ini'];
 
     // Unpacking happens in two phases so that a failure can't leave a mix of old and new code:
-    // 1. every file is written next to its target as "<file>.deploytmp" (the live site is untouched);
+    // 1. every CHANGED file is written next to its target as "<file>.deploytmp" (the live site is untouched);
     // 2. only if all of them were written completely, each one is renamed over its target.
+    // Files identical to the server's copy (same size and CRC32 as recorded in the zip) are skipped. Most of a
+    // release (vendor/ especially) doesn't change between deploys, and the hosting account's disk quota has no
+    // room for a temporary copy of the whole app.
     // Any temporary file still listed in $pending when the script ends (e.g. after deployFail) is removed.
     $pending = []; // target path => temporary path
+    $unchanged = 0;
     register_shutdown_function(function () use (&$pending) {
         foreach ($pending as $tmp) {
             @unlink($tmp);
@@ -103,6 +120,11 @@ if (is_file($zipPath)) {
         if (in_array($name, $keepIfExists, true) && file_exists($target)) {
             continue;
         }
+        $stat = $zip->statIndex($i);
+        if ($stat !== false && fileMatchesZipEntry($target, $stat)) {
+            $unchanged++;
+            continue;
+        }
         if (!ensureDir(dirname($target))) {
             deployFail(500, "ERROR: could not create the folder for {$name}: " . lastErrorMessage() . "\nNothing was changed, the site still runs the previous release.");
         }
@@ -123,7 +145,7 @@ if (is_file($zipPath)) {
         fclose($stream);
 
         // Comparing with the size recorded in the zip also catches a write cut short (e.g. a full disk).
-        $expectedSize = $zip->statIndex($i)['size'] ?? null;
+        $expectedSize = $stat['size'] ?? null;
         if ($copied === false || !$closed || $copied !== $expectedSize) {
             deployFail(500, "ERROR: could not write all of {$name} (wrote " . var_export($copied, true) . " of {$expectedSize} bytes). Is the disk full?\nNothing was changed, the site still runs the previous release.");
         }
@@ -144,7 +166,7 @@ if (is_file($zipPath)) {
 
     // Only remove the release once it is fully applied, so a failed deploy can simply be re-run.
     unlink($zipPath);
-    echo "Unpacked {$written} files\n";
+    echo "Unpacked {$written} changed files ({$unchanged} unchanged files skipped)\n";
 } else {
     echo "No new release.zip found, skipping unpack\n";
 }
