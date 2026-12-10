@@ -41,9 +41,20 @@ Requirements: XAMPP with PHP 8.2 and MySQL/MariaDB running, Node.js 22+, and Com
    C:\xampp\php\php.exe artisan migrate
    C:\xampp\php\php.exe artisan serve
    ```
-5. Open http://localhost:8000 and log in with `admin@admin.com` / `password`.
+5. Open **http://localhost:8000** and log in with `admin@admin.com` / `password`.
+   Use exactly the address in `APP_URL`: `artisan serve` prints `http://127.0.0.1:8000`, but logging in there
+   just returns you to the login page, because the browser treats the two addresses as different sites.
 
 Use `npm run dev` to rebuild CSS/JS automatically while you work.
+
+**Troubleshooting**
+
+- XAMPP installed somewhere else (e.g. `D:\xampp`)? Use that path, or just `php` if it's on your PATH.
+- PowerShell says *running scripts is disabled* for `npm`? Use `npm.cmd` instead (e.g. `npm.cmd install`).
+- `npm install` changed `package-lock.json`? Don't commit that: run `git restore package-lock.json`,
+  or install with `npm ci`, which never changes it.
+- *Access denied for user 'forge'*: there's no `.env` file yet (step 2).
+- Errors are logged in `storage/logs/laravel.log`.
 
 > **After every `composer install` or `composer update`, run `dev\deploy\patch-php82.php` again.**
 > The libraries target PHP 8.3. The patch makes them run on PHP 8.2 (see [In-house changes](#in-house-changes)).

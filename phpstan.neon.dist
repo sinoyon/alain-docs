@@ -9,8 +9,9 @@ parameters:
     # The level 8 is the highest level
     level: 5
 
+    # min must match the production server (PHP 8.2), so code that only works on newer PHP is reported.
     phpVersion:
-        min: 80300
+        min: 80200
         max: 80600
 
     bootstrapFiles:
