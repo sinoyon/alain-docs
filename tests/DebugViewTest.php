@@ -24,7 +24,7 @@ class DebugViewTest extends TestCase
         // PHP version
         $resp->assertSeeText('PHP Version: ' . phpversion());
         // BookStack version
-        $resp->assertSeeText('BookStack Version: ' . trim(file_get_contents(base_path('version'))));
+        $resp->assertSeeText('AL AiN Version: ' . trim(file_get_contents(base_path('version'))));
         // Dynamic help links
         $this->withHtml($resp)->assertElementExists('a[href*="q=' . urlencode('BookStack An error occurred during testing') . '"]');
         $this->withHtml($resp)->assertElementExists('a[href*="?q=' . urlencode('An error occurred during testing') . '"]');
