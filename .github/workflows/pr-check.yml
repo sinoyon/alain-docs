@@ -1,4 +1,6 @@
-# Runs on every pull request: checks the app still builds and its PHP parses on PHP 8.2 (the server's version).
+# Runs on every pull request, as two jobs side by side:
+# - build-check: the app builds and its PHP parses on PHP 8.2 (the server's version);
+# - tests: the PHPUnit test suite passes (on PHP 8.3, which PHPUnit 12 requires).
 # It never deploys and uses no secrets. Deployment happens only when the PR is merged into main (deploy.yml).
 
 name: PR build check
@@ -49,3 +51,41 @@ jobs:
         run: |
           npm ci --no-audit --no-fund
           npm run production
+
+  # Adapted from upstream BookStack's test-php workflow. Uses a throwaway MySQL database on the runner,
+  # never the production database.
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      TEST_DATABASE_URL: 'mysql://bookstack-test:bookstack-test@127.0.0.1/bookstack-test'
+      APP_TIMEZONE: UTC
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v5
+
+      - name: Set up PHP 8.3 (PHPUnit 12 needs 8.3 or newer)
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: curl, dom, fileinfo, gd, mbstring, xml, zip, pdo_mysql, ldap, gmp
+          tools: composer:v2
+          coverage: none
+
+      - name: Install PHP libraries (including test tools)
+        run: composer install --no-interaction --prefer-dist
+
+      - name: Start MySQL and create the test database
+        run: |
+          sudo systemctl start mysql.service
+          mysql -uroot -proot -e "CREATE DATABASE IF NOT EXISTS \`bookstack-test\` CHARACTER SET utf8mb4;"
+          mysql -uroot -proot -e "CREATE USER 'bookstack-test'@'%' IDENTIFIED BY 'bookstack-test';"
+          mysql -uroot -proot -e "GRANT ALL ON \`bookstack-test\`.* TO 'bookstack-test'@'%';"
+
+      - name: Create tables and demo content (the tests expect seeded users, books and pages)
+        run: |
+          php artisan migrate --force -n --database=mysql_testing
+          php artisan db:seed --force -n --class=DummyContentSeeder --database=mysql_testing
+
+      - name: Run the test suite
+        run: php vendor/bin/phpunit

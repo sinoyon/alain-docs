@@ -15,7 +15,7 @@ class InstallModuleCommandTest extends TestCase
             $zip = $this->getModuleZipPath();
             $expectedInstallPath = theme_path('modules/test-module');
             $this->artisan('bookstack:install-module', ['location' => $zip])
-                ->expectsOutput("\nThis will install a module from: {$zip}\n\nModules can contain code which would have the ability to do anything on the BookStack host server.\nYou should only install modules from trusted sources.")
+                ->expectsOutput("\nThis will install a module from: {$zip}\n\nModules can contain code which would have the ability to do anything on the AL AiN host server.\nYou should only install modules from trusted sources.")
                 ->expectsConfirmation('Are you sure you want to install this module?', 'yes')
                 ->expectsOutput('Module "Test Module" (v1.0.0) successfully installed!')
                 ->expectsOutput("Install location: {$expectedInstallPath}")
@@ -37,7 +37,7 @@ class InstallModuleCommandTest extends TestCase
             $expectedInstallPath = theme_path('modules/test-module');
 
             $this->artisan('bookstack:install-module', ['location' => 'https://example.com/test-module.zip'])
-                ->expectsOutput("\nThis will download a module from: example.com\n\nModules can contain code which would have the ability to do anything on the BookStack host server.\nYou should only install modules from trusted sources.")
+                ->expectsOutput("\nThis will download a module from: example.com\n\nModules can contain code which would have the ability to do anything on the AL AiN host server.\nYou should only install modules from trusted sources.")
                 ->expectsConfirmation('Are you sure you trust this source?', 'yes')
                 ->expectsOutput('Module "Test Module" (v1.0.0) successfully installed!')
                 ->expectsOutput("Install location: {$expectedInstallPath}")
@@ -63,7 +63,7 @@ class InstallModuleCommandTest extends TestCase
             $expectedInstallPath = theme_path('modules/test-module');
 
             $this->artisan('bookstack:install-module', ['location' => 'http://example.com/test-module.zip'])
-                ->expectsOutput("\nThis will download a module from: example.com\n\nModules can contain code which would have the ability to do anything on the BookStack host server.\nYou should only install modules from trusted sources.")
+                ->expectsOutput("\nThis will download a module from: example.com\n\nModules can contain code which would have the ability to do anything on the AL AiN host server.\nYou should only install modules from trusted sources.")
                 ->expectsConfirmation('Are you sure you trust this source?', 'yes')
                 ->expectsOutput("You are downloading a module from an insecure HTTP source.\nWe recommend only using HTTPS sources to avoid various security risks.")
                 ->expectsConfirmation('Are you sure you want to continue without HTTPS?', 'yes')
@@ -277,7 +277,7 @@ class InstallModuleCommandTest extends TestCase
             ->expectsConfirmation('Are you sure you want to install this module?', 'yes')
             ->expectsConfirmation('No active theme folder found, would you like to create one?', 'yes')
             ->expectsOutput("Created theme folder at {$expectedThemePath}")
-            ->expectsOutput("You will need to set APP_THEME=custom in your BookStack env configuration to enable this theme!")
+            ->expectsOutput("You will need to set APP_THEME=custom in your AL AiN env configuration to enable this theme!")
             ->expectsOutput('Module "Test Module" (v1.0.0) successfully installed!')
             ->assertExitCode(0);
 
