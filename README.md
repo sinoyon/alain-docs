@@ -23,7 +23,19 @@ with the in-house changes listed [below](#in-house-changes).
 
 Requirements: XAMPP with PHP 8.2 and MySQL/MariaDB running, Node.js 22+, and Composer
 (`composer.phar` works too: `C:\xampp\php\php.exe composer.phar ...`).
+**Quick way:** with MySQL running in XAMPP, run this from the project folder. It does steps 1–4 below,
+finds XAMPP on C: or D:, and is safe to run again (it never overwrites your `.env`):
 
+```powershell
+powershell -ExecutionPolicy Bypass -File dev\setup-local.ps1
+```
+
+Add `-WithTestDb` to also prepare the test database. That needs PHP 8.3+ for the tests
+(e.g. unzipped to `D:\php83`, see the script's help). Then run the tests with
+`D:\php83\php.exe vendor\bin\phpunit`. A few tests fail only on Windows (line endings, file locks);
+the PR check runs them on Linux.
+
+Or do it by hand:
 1. **Create a database**, e.g. `bookstack_local` (utf8mb4), in phpMyAdmin or MySQL.
 2. **Install and configure:**
    ```bash
