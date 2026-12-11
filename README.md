@@ -23,6 +23,7 @@ with the in-house changes listed [below](#in-house-changes).
 
 Requirements: XAMPP with PHP 8.2 and MySQL/MariaDB running, Node.js 22+, and Composer
 (`composer.phar` works too: `C:\xampp\php\php.exe composer.phar ...`).
+
 **Quick way:** with MySQL running in XAMPP, run this from the project folder. It does steps 1–4 below,
 finds XAMPP on C: or D:, and is safe to run again (it never overwrites your `.env`):
 
