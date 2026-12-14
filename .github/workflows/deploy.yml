@@ -113,3 +113,28 @@ jobs:
             fi
             exit 1
           fi
+
+      - name: Check the live site works
+        run: |
+          # Loads the site like a visitor would. Retries because the server may need a moment after the update.
+          BODY="$RUNNER_TEMP/page.html"
+          check() {
+            # $1 = page to load, $2 = text it must contain (optional)
+            code=$(curl -sS -o "$BODY" -w "%{http_code}" --max-time 30 "$SITE_URL$1" || echo "000")
+            if [ "$code" != "200" ]; then echo "  $1 -> HTTP $code"; return 1; fi
+            if [ -n "$2" ] && ! grep -q "$2" "$BODY"; then echo "  $1 -> HTTP 200 but missing: $2"; return 1; fi
+            if grep -q "An Error Occurred" "$BODY"; then echo "  $1 -> shows an error page"; return 1; fi
+            echo "  $1 -> OK"
+          }
+          for attempt in 1 2 3 4 5; do
+            echo "Attempt $attempt:"
+            failed=0
+            check "/status" '"database":true' || failed=1   # database, cache and sessions work
+            check "/login" '</html>' || failed=1            # login page loads fully
+            check "/dist/styles.css" || failed=1            # design was uploaded
+            check "/dist/app.js" || failed=1                # scripts were uploaded
+            if [ "$failed" = "0" ]; then echo "Live site is healthy."; exit 0; fi
+            [ "$attempt" -lt 5 ] && sleep 15
+          done
+          echo "::error::The deploy finished but the live site is not working. Check $SITE_URL now."
+          exit 1
